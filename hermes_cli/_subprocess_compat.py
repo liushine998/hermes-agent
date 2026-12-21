@@ -1059,22 +1059,64 @@ def posix_is_zombie(pid: int) -> bool:
     return False
 
 
-def win32_pid_exists(pid: int) -> bool:
-    """psutil-free Windows liveness probe via OpenProcess/WaitForSingleObject."""
+def _win32_pid_in_enum_processes(pid: int) -> bool | None:
+    """Return whether ``pid`` appears in ``psapi.EnumProcesses``, or None on API failure.
+
+    On Windows, a terminated process whose kernel EPROCESS still has an open handle
+    held by another process or driver causes ``OpenProcess`` to fail with
+    ``ERROR_ACCESS_DENIED (5)`` even though the process is already dead. Checking
+    ``EnumProcesses`` distinguishes a genuinely live elevated/other-session process
+    from an exited-but-referenced zombie EPROCESS.
+    """
     try:
         import ctypes
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+
+        psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        psapi.EnumProcesses.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        psapi.EnumProcesses.restype = ctypes.c_int
+        cap = 4096
+        count = 0
+        buf = (ctypes.c_uint32 * cap)()
+        while cap <= 65536:
+            buf = (ctypes.c_uint32 * cap)()
+            needed = ctypes.c_uint32(0)
+            if not psapi.EnumProcesses(buf, ctypes.sizeof(buf), ctypes.byref(needed)):
+                return None
+            count = needed.value // ctypes.sizeof(ctypes.c_uint32)
+            if count < cap:
+                return pid in buf[:count]
+            cap *= 2
+        return pid in buf[:count]
+    except (OSError, AttributeError):
+        return None
+
+
+def win32_pid_exists(pid: int) -> bool:
+    """psutil-free Windows liveness probe via OpenProcess/WaitForSingleObject."""
+    if pid <= 0:
+        return False
+    try:
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         # Pin restypes: default c_int mangles WAIT_* DWORDs into negatives.
         kernel32.OpenProcess.restype = ctypes.c_void_p
         kernel32.WaitForSingleObject.restype = ctypes.c_uint
-        kernel32.GetLastError.restype = ctypes.c_uint
         PROCESS_QUERY_LIMITED_INFORMATION, SYNCHRONIZE = 0x1000, 0x100000  # SYNCHRONIZE: for Wait*
         WAIT_TIMEOUT, ERROR_ACCESS_DENIED = 0x00000102, 5
         handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, False, pid)
         if not handle:
-            # ERROR_INVALID_PARAMETER (87): PID definitely gone. ACCESS_DENIED: exists
-            # but owned by another user/session. Any other error: conservative False.
-            return kernel32.GetLastError() == ERROR_ACCESS_DENIED
+            # ERROR_INVALID_PARAMETER (87): PID definitely gone.
+            # ERROR_ACCESS_DENIED (5): either a live elevated/other-session process OR a
+            # terminated process whose kernel EPROCESS still has an open handle. Disambiguate
+            # via EnumProcesses so dead handles don't masquerade as live gateways.
+            if ctypes.get_last_error() != ERROR_ACCESS_DENIED:
+                return False
+            in_table = _win32_pid_in_enum_processes(pid)
+            return True if in_table is None else in_table
         try:
             # WAIT_TIMEOUT = still running; anything else = gone.
             return kernel32.WaitForSingleObject(handle, 0) == WAIT_TIMEOUT
