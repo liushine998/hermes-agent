@@ -1130,6 +1130,11 @@ def _resolve_session_by_name_or_id(name_or_id: str) -> Optional[str]:
         if not resolved_id and name_or_id.startswith("local-"):
             # The TUI epilogue prints a canonical session's unique 22-char prefix.
             resolved_id = store.sessions.resolve_id(name_or_id)
+        if not resolved_id:
+            from hermes_cli.session_alias import resolve_session_alias
+            matches = resolve_session_alias(db, name_or_id)
+            if len(matches) == 1:
+                resolved_id = matches[0]
         if resolved_id:
             # Project forward through compression chain so resumes land on
             # the live tip instead of a dead compressed parent.

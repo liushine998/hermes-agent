@@ -242,7 +242,8 @@ class TestResumeOpensTheTargetOnTheGateway:
                 raise GatewayRPCError(refusal)
             if method == "session.resume":
                 sid = params["session_id"]
-                return {"stored_session_id": sid, "subscription_id": f"sub-{sid}", "info": {}}
+                return {"stored_session_id": sid, "session_id": sid, "subscription_id": f"sub-{sid}",
+                        "revision": 0, "execution_generation": 0, "info": {}}
             return {}
 
         conn = GatewayConnection()
@@ -253,6 +254,8 @@ class TestResumeOpensTheTargetOnTheGateway:
         store._reader.get_session.return_value = {"id": "target", "title": "T"}
         store._reader.resolve_resume_session_id.return_value = "target"
         store._reader.get_resume_conversations.return_value = ([], [])
+        store.persistence = MagicMock()
+        store.persistence.sessions.is_empty_candidate.return_value = True
         store.attach("current_session")
         calls.clear()
         cli_obj = _make_cli()
@@ -270,7 +273,9 @@ class TestResumeOpensTheTargetOnTheGateway:
 
         assert cli_obj.session_id == "target"
         assert conn.states["target"].subscription_id == "sub-target"
-        assert [method for method, _ in calls] == ["session.resume", "session.detach"]
+        methods = [method for method, _ in calls]
+        assert methods[:2] == ["session.resume", "session.detach"]
+        assert [params.get("operation") for method, params in calls if method == "session.mutate"] == ["delete"]
         assert conn.states["current_session"].subscription_id is None
 
     @pytest.mark.parametrize("refusal", ["not_found", "permission_denied", "profile_mismatch"])

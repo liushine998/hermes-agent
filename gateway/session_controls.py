@@ -652,6 +652,9 @@ class AuthorityConnection:
         hidden = params.pop('hidden', False)
         if type(hidden) is not bool:
             raise AuthorityRefusal('invalid_params', field='hidden', detail='must be a boolean')
+        draft = params.pop('draft', False)
+        if type(draft) is not bool:
+            raise AuthorityRefusal('invalid_params', field='draft', detail='must be a boolean')
         held = None
         try:
             ref = title and resolve_titled_session(self.authority, self.actor, title, missing_ok=True)
@@ -704,6 +707,10 @@ class AuthorityConnection:
                 await tracked_write(self.authority, partial(title_new_session, self.authority, ref, title))
             if hidden:
                 await tracked_write(self.authority, partial(store.sessions.set_hidden, ref.session_id, True))
+            if draft and not title and not hidden:
+                from persistence.sqlite.conversation._store.local import mark_local_draft
+                await tracked_write(self.authority, partial(mark_local_draft, store,
+                                                            epoch=self.authority.epoch, session_id=ref.session_id))
         return await self.resume(ref, {})
 
     async def ping(self, ref, params):

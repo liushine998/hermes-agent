@@ -69,8 +69,9 @@ def _format_row(s: dict, max_x: int) -> str:
 class _CursesBrowser:
     """State + render loop for the curses picker. ``run`` is the wrapper target."""
 
-    def __init__(self, curses, sessions, delete_fn):
-        self.curses, self.sessions, self.delete_fn = curses, sessions, delete_fn  # delete_fn None => no delete
+    def __init__(self, curses, sessions, delete_fn, pin_fn=None):
+        self.curses, self.sessions, self.delete_fn = curses, sessions, delete_fn
+        self.pin_fn = pin_fn
         self.result = None
         self.cursor = self.scroll = 0
         self.search = ""
@@ -125,7 +126,7 @@ class _CursesBrowser:
                 if y >= max_y - 1:
                     break
                 s, selected = filtered[i], i == self.cursor
-                row = (" → " if selected else "   ") + _format_row(s, max_x - 3)
+                row = (" →" if selected else "  ") + ("★" if s.get("pinned") else " ") + _format_row(s, max_x - 3)
                 try:
                     stdscr.addnstr(y, 0, row, max_x - 1, c.A_BOLD | self._pair(1) if selected else c.A_NORMAL)
                     if not selected and tag_x + 5 < max_x - 1:  # recolor the status tag in place
@@ -144,6 +145,8 @@ class _CursesBrowser:
             footer = f"  {self.cursor + 1 if filtered else 0}/{len(filtered) or len(self.sessions)} sessions"
             if filtered and len(filtered) < len(self.sessions):
                 footer += f" (filtered from {len(self.sessions)})"
+            if self.pin_fn is not None and not self.search:
+                footer += "   p favorite"
             if self.delete_fn is not None and not self.search:
                 footer += "   d delete"
         self._put(stdscr, max_y - 1, 0, footer, max_x - 1, footer_attr)
@@ -186,8 +189,15 @@ class _CursesBrowser:
         elif key == ord("q") and not self.search:
             return True
         elif key == ord("d") and not self.search and self.delete_fn is not None and self.filtered:
-            # 'd' deletes only when the filter is empty; mid-search it types into the query.
             self.confirm_delete = self.filtered[self.cursor]
+        elif key == ord("p") and not self.search and self.pin_fn is not None and self.filtered:
+            target = self.filtered[self.cursor]
+            pinned = not int(target.get("pinned") or 0)
+            if self.pin_fn(target["id"]) is None:
+                self.flash = "Favorites update failed."
+            else:
+                target["pinned"] = int(pinned)
+                self.flash = "Favorited." if pinned else "Removed from favorites."
         elif 32 <= key <= 126:
             self.search += chr(key)
             self._refilter()
@@ -225,7 +235,8 @@ def _fallback_picker(sessions: list) -> Optional[str]:
     print("\n  Browse sessions  (enter number to resume, q to cancel)\n")
     for i, s in enumerate(sessions):
         print(
-            f"  {i + 1:>3}. {_clip(_label(s), 50):<50}  {_session_status_tag(s.get('_status')):<5}  "
+            f"  {i + 1:>3}. {'★' if s.get('pinned') else ' '} {_clip(_label(s), 50):<50}  "
+            f"{_session_status_tag(s.get('_status')):<5}  "
             f"{_msgs_str(s):>5}  {_relative_time(s.get('last_active'), session_id=s['id']):<10}  {s.get('source', '')[:6]}"
         )
     while True:
@@ -254,6 +265,7 @@ def _session_browse_picker(sessions: list, store=None) -> Optional[str]:
         print("No sessions found.")
         return None
     _annotate_session_statuses(sessions, store)
+    sessions.sort(key=lambda s: 0 if s.get("pinned") else 1)
 
     def _delete_session(session_id: str) -> bool:
         try:
@@ -272,9 +284,32 @@ def _session_browse_picker(sessions: list, store=None) -> Optional[str]:
             raise  # the browser tells the user the session is busy instead of a generic failure
         except Exception:
             return False
-    try:  # curses first; any failure (no curses module, odd terminal) falls back
+
+    def _toggle_favorite(session_id: str) -> Optional[bool]:
+        try:
+            if hasattr(store, "sessions"):
+                rec = store.sessions.get(session_id)
+                if rec is None:
+                    return None
+                new_val = not bool(getattr(rec, "pinned", False))
+                if not store.sessions.set_pinned(session_id, new_val):
+                    return None
+                return new_val
+            row = store.get_session(session_id)
+            if not row:
+                return None
+            new_val = not int(row.get("pinned") or 0)
+            if not store.set_session_pinned(session_id, new_val):
+                return None
+            return new_val
+        except Exception:
+            return None
+
+    try:
         import curses
-        browser = _CursesBrowser(curses, sessions, _delete_session if store is not None else None)
+        browser = _CursesBrowser(
+            curses, sessions, _delete_session if store is not None else None,
+            _toggle_favorite if store is not None else None)
         curses.wrapper(browser.run)
         return browser.result
     except Exception:

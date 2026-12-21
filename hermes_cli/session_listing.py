@@ -73,6 +73,10 @@ def parse_session_listing_parts(parts: list[str]) -> tuple[bool, bool, str, str 
     return flags["all"], flags["full"], " ".join(target_parts).strip(), None
 
 
+def sort_pinned_first(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(rows, key=lambda row: 0 if row.get("pinned") else 1)
+
+
 def query_session_listing(
     session_db: Any,
     *,
@@ -87,6 +91,7 @@ def query_session_listing(
     exclude_sources: list[str] | None = None,
     persistence: Any = None,
     order_by_last_active: bool = False,
+    include_pinned: bool = False,
 ) -> list[dict[str, Any]]:
     """Return session rows for interactive listing surfaces (shared CLI/gateway policy).
 
@@ -118,7 +123,10 @@ def query_session_listing(
             limit=max(limit * 4, limit),
             search_query=search or None,
             order_by_last_active=bool(search) or order_by_last_active,
+            include_pinned=include_pinned,
         )
+    if include_pinned:
+        rows = sort_pinned_first(rows)
     result: list[dict[str, Any]] = []
     for row in rows:
         is_current = bool(current_session_id and row.get("id") == current_session_id)

@@ -14,6 +14,7 @@ API_BINDING_PREFIX = 'gateway.api.binding.v1.'
 
 
 API_DECLARED_PREFIX = 'gateway.api.conversation.v1.'
+DRAFT_PREFIX = 'gateway.draft.v1:'
 
 
 def _policy_target(raw):
@@ -48,7 +49,49 @@ def retire_local_receipts(conn, session_ids):
     gone += [key for key, value in conn.execute('SELECT key,value FROM state_meta WHERE key GLOB ?',
                                                 (API_DECLARED_PREFIX + '*',)) if value in targets]
     gone += [API_BINDING_PREFIX + sid for sid in targets]
+    gone += [DRAFT_PREFIX + sid for sid in targets]
     conn.executemany('DELETE FROM state_meta WHERE key=?', [(key,) for key in gone])
+
+
+def _unwrap_holder(db):
+    if callable(getattr(db, '_bound_store', None)):
+        return _unwrap_holder(db._bound_store())
+    if callable(getattr(db, 'holder', None)):
+        return db.holder()
+    if hasattr(db, '_holder'):
+        return db._holder
+    if getattr(db, 'persistence', None) is not None:
+        return _unwrap_holder(db.persistence)
+    return db
+
+
+def mark_local_draft(db, *, epoch, session_id):
+    from persistence.sqlite.authority._runtime import _epoch
+    holder = _unwrap_holder(db)
+    def write(conn):
+        _epoch(conn, epoch)
+        conn.execute('UPDATE sessions SET hidden=1 WHERE id=?', (session_id,))
+        conn.execute('INSERT OR REPLACE INTO state_meta(key,value) VALUES(?,?)', (DRAFT_PREFIX + session_id, '1'))
+    holder._execute_write(write)
+
+
+def is_local_draft(db, session_id):
+    holder = _unwrap_holder(db)
+    with holder._read_ctx() as conn:
+        return conn.execute('SELECT 1 FROM state_meta WHERE key=?', (DRAFT_PREFIX + session_id,)).fetchone() is not None
+
+
+def reveal_local_draft(db, *, epoch, session_id, conn=None):
+    from persistence.sqlite.authority._runtime import _epoch
+    holder = _unwrap_holder(db)
+    def write(c):
+        _epoch(c, epoch)
+        if c.execute('DELETE FROM state_meta WHERE key=?', (DRAFT_PREFIX + session_id,)).rowcount:
+            c.execute('UPDATE sessions SET hidden=0 WHERE id=?', (session_id,))
+    if conn is not None:
+        write(conn)
+        return
+    holder._execute_write(write)
 
 
 def local_lineage_owner(conn, session_id):

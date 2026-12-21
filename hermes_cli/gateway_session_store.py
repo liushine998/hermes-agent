@@ -217,6 +217,8 @@ class GatewaySessionStore:
         params["row_cwd"] = os.getcwd() if record_cwd and local and params["source"] in CLI_FAMILY_SOURCES else ""
         if title:
             params["title"] = title
+        if "draft" in self._advertised_create_parameters():
+            params["draft"] = True
         params.update(self.client_env())
         params["request_id"] = uuid.uuid4().hex
         return params
@@ -251,6 +253,9 @@ class GatewaySessionStore:
         """This shell's ``client_env`` when the gateway takes it."""
         from hermes_cli.gateway_chat import client_env_policy
         return client_env_policy(list(self._session_create_contract().get("parameters") or []))
+
+    def _advertised_create_parameters(self):
+        return list(self._session_create_contract().get("parameters") or [])
 
     def branch(self, session_id, title=None):
         """``session.mutate branch``: the gateway forks the whole active transcript into a child it

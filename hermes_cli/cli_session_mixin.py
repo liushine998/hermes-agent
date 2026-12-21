@@ -384,8 +384,7 @@ class CLISessionMixin:
         lines.extend(status_sections(fields["provider"]))
         self._console_print("\n".join(lines), highlight=False, markup=False)
 
-    def _list_recent_sessions(self, limit: int = 10) -> list[dict[str, Any]]:
-        """Return recent CLI sessions for in-chat browsing/resume affordances."""
+    def _list_recent_sessions(self, limit: int = 10, *, include_current: bool = False) -> list[dict[str, Any]]:
         if not self._session_db:
             return []
         try:
@@ -393,11 +392,45 @@ class CLISessionMixin:
             from persistence.conversation.sessions import INTERNAL_LISTING_SOURCES
 
             return query_session_listing(
-                self._session_db, source="cli", current_session_id=self.session_id,
+                self._session_db, source="cli",
+                current_session_id=None if include_current else self.session_id,
                 include_all_sources=False, include_unnamed=True, limit=limit,
-                exclude_sources=list(INTERNAL_LISTING_SOURCES))
+                exclude_sources=list(INTERNAL_LISTING_SOURCES), include_pinned=True)
         except Exception:
             return []
+
+    def _alias_candidates(self, target: str) -> list[dict[str, Any]]:
+        if not self._session_db:
+            return []
+        from hermes_cli.session_alias import resolve_session_alias
+        try:
+            ids = resolve_session_alias(self._session_db, target)
+        except Exception:
+            return []
+        rows = (self._session_db.get_session(session_id) for session_id in ids)
+        return [row for row in rows if row]
+
+    def _print_session_table(self, sessions: list[dict[str, Any]]) -> None:
+        from cli import _cli_visible_print
+        from hermes_cli.session_alias import session_alias
+        from hermes_cli.timefmt import relative_time as _relative_time
+
+        self._last_session_table = list(sessions)
+        _cli_visible_print(
+            f"  {' ':1} {'#':<3} {t('cli.session.column_title'):<32} {t('cli.session.column_preview'):<40} "
+            f"{t('cli.session.column_last_active'):<13} {t('cli.session.column_id')}")
+        _cli_visible_print(f"  {' '} {'─' * 3} {'─' * 32} {'─' * 40} {'─' * 13} {'─' * 19}")
+        favorite_count = 0
+        for idx, session in enumerate(sessions, start=1):
+            title = session.get("title") or "—"
+            preview = (session.get("preview") or "")[:38]
+            last_active = _relative_time(session.get("last_active"), session_id=session.get("id"))
+            handle = session_alias(session.get("id"), session.get("started_at"))
+            star = "★" if session.get("pinned") else " "
+            favorite_count += 1 if session.get("pinned") else 0
+            _cli_visible_print(f"  {star} {idx:<3} {title:<32} {preview:<40} {last_active:<13} {handle}")
+        if favorite_count:
+            _cli_visible_print(f"  {t('cli.session.favorite_hint')}")
 
     def _show_recent_sessions(self, *, reason: str = "history", limit: int = 10) -> bool:
         """Render recent sessions inline from the active chat TUI.
@@ -409,23 +442,13 @@ class CLISessionMixin:
         if not sessions:
             return False
 
-        from hermes_cli.timefmt import relative_time as _relative_time
-
         _cli_visible_print()
         if reason == "history":
             _cli_visible_print(t("cli.session.recent_intro"))
         else:
             _cli_visible_print(f"  {t('cli.session.recent_header')}")
         _cli_visible_print()
-        _cli_visible_print(
-            f"  {'#':<3} {t('cli.session.column_title'):<32} {t('cli.session.column_preview'):<40} "
-            f"{t('cli.session.column_last_active'):<13} {t('cli.session.column_id')}")
-        _cli_visible_print(f"  {'─' * 3} {'─' * 32} {'─' * 40} {'─' * 13} {'─' * 24}")
-        for idx, session in enumerate(sessions, start=1):
-            title = session.get("title") or "—"
-            preview = (session.get("preview") or "")[:38]
-            last_active = _relative_time(session.get("last_active"), session_id=session.get("id"))
-            _cli_visible_print(f"  {idx:<3} {title:<32} {preview:<40} {last_active:<13} {session['id']}")
+        self._print_session_table(sessions)
         _cli_visible_print()
         _cli_visible_print(f"  {t('cli.session.resume_usage')}")
         _cli_visible_print(f"  {t('cli.session.resume_example')}")

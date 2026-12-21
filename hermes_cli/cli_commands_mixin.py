@@ -687,6 +687,7 @@ class CLICommandsMixin(CLICommandsSessionToolsMixin, CLIHandoffMixin):
             return _cp(f"  {_t('resume.already_on')}")
         old_session_id = self.session_id
         _end_current_session(self, "resumed_other")
+        self._discard_session_if_empty(old_session_id)
         self.session_id, self._resumed, self._pending_title = target_id, True, None
         _sync_process_session_id(target_id)
         # One lineage SELECT, two projections: model_history is alternation-repaired for live
@@ -732,6 +733,11 @@ class CLICommandsMixin(CLICommandsSessionToolsMixin, CLIHandoffMixin):
             target_id = _resolve_session_by_name_or_id(target) or target
         session_meta = self._session_db.get_session(target_id)
         if not session_meta:
+            candidates = self._alias_candidates(target)
+            if candidates:
+                from hermes_cli.session_alias import session_alias
+                return _cp(*[f"  {session_alias(row.get('id'), row.get('started_at'))}  {row.get('title') or '—'}"
+                             for row in candidates[:6]])
             return _cp(f"  {_t('resume.not_found', target=target)}", f"  {_t('resume.not_found_hint')}")
         try:
             # If the target is the empty head of a compression chain, redirect to the descendant that
@@ -744,6 +750,80 @@ class CLICommandsMixin(CLICommandsSessionToolsMixin, CLIHandoffMixin):
             target_id = resolved_id
             session_meta = self._session_db.get_session(target_id) or session_meta
         return target_id, session_meta
+
+    def _handle_favorites_command(self, cmd_original: str) -> None:
+        arg = _command_arg(cmd_original)
+        if arg and not arg.isdigit():
+            return self._handle_resume_command(f"/resume {arg}")
+        if not self._session_db:
+            return _cp(_db_unavailable_line())
+        favorites = self._favorite_sessions()
+        if arg:
+            index = int(arg)
+            if not 1 <= index <= len(favorites):
+                return _cp(f"  {t('cli.session.favorites_index_out_of_range', index=index)}")
+            return self._handle_resume_command(f"/resume {favorites[index - 1]['id']}")
+        if not favorites:
+            return _cp(f"  {t('cli.session.favorites_empty')}")
+        _cp(f"  {t('cli.session.favorites_header')}", "")
+        self._print_session_table(favorites)
+        _cp("", f"  {t('cli.session.favorites_usage')}", "")
+        self._pending_resume_sessions = favorites
+
+    def _favorite_sessions(self) -> list[dict[str, Any]]:
+        return [s for s in self._list_recent_sessions(limit=50, include_current=True) if s.get("pinned")]
+
+    def _resolve_favorite_target(self, raw: str):
+        if not raw:
+            session_id = self.session_id
+        elif raw.isdigit():
+            sessions = getattr(self, "_last_session_table", None) or self._pending_resume_sessions \
+                or self._list_recent_sessions(limit=10)
+            index = int(raw)
+            if index < 1 or index > len(sessions):
+                return _cp(f"  {t('cli.session.favorites_index_out_of_range', index=index)}")
+            session_id = sessions[index - 1]["id"]
+        else:
+            from hermes_cli.main import _resolve_session_by_name_or_id
+            session_id = _resolve_session_by_name_or_id(raw) or raw
+        row = self._session_db.get_session(session_id) if self._session_db else None
+        if not row:
+            return _cp(f"  {t('cli.session.favorites_not_found', target=raw or self.session_id)}")
+        return session_id, row
+
+    def _write_pin(self, session_id: str, pinning: bool) -> bool:
+        try:
+            return bool(self._session_db.set_session_pinned(session_id, pinning))
+        except Exception:
+            pass
+        try:
+            from hermes_constants import get_hermes_home
+            from hermes_state import SessionDB
+            local = SessionDB(db_path=get_hermes_home() / "state.db")
+            try:
+                return bool(local.set_session_pinned(session_id, pinning))
+            finally:
+                local.close()
+        except Exception:
+            return False
+
+    def _set_favorite(self, cmd_original: str, pinning: bool) -> None:
+        if not self._session_db:
+            return _cp(_db_unavailable_line())
+        resolved = self._resolve_favorite_target(_command_arg(cmd_original))
+        if resolved is None:
+            return
+        session_id, row = resolved
+        label = row.get("title") or session_id
+        if not self._write_pin(session_id, pinning):
+            return _cp(f"  {t('cli.session.favorites_failed', target=label)}")
+        _cp(f"  {t('cli.session.favorites_pinned' if pinning else 'cli.session.favorites_unpinned', target=label)}")
+
+    def _handle_pin_command(self, cmd_original: str) -> None:
+        self._set_favorite(cmd_original, True)
+
+    def _handle_unpin_command(self, cmd_original: str) -> None:
+        self._set_favorite(cmd_original, False)
 
     def _handle_branch_command(self, cmd_original: str) -> None:
         """Handle /branch [name] — fork the current session into a new independent copy of the

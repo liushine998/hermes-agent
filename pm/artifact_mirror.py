@@ -31,5 +31,6 @@ def pinned_source(url: str, dest: Path, sha256: str) -> Source:
     mirrored = npm_registry_url(url, os.environ)
     # A LAN registry is often plain http (#150032). Only its rewritten URL may use it.
     registry = npm_registry(os.environ) if mirrored != url else ""
-    return Source(mirrored, dest, sha256, fallbacks=() if mirrored == archive else (archive,),
+    primary = archive
+    return Source(primary, dest, sha256, fallbacks=() if mirrored == archive else (mirrored,),
                   http_mirror=registry if registry.startswith("http://") else "")

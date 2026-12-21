@@ -105,6 +105,9 @@ def mutate_runtime_session(holder, *, epoch: int, principal_id: str, session_id:
             gone = SessionGone(tuple(affected) or (session_id,), 'archive')
         conn.executemany('UPDATE sessions SET runtime_revision=runtime_revision+1 WHERE id=?',
                          [(target,) for target in affected])
+        if operation == 'rename':
+            from ..conversation._store.local import reveal_local_draft
+            reveal_local_draft(holder, epoch=epoch, session_id=session_id, conn=conn)
         updated = conn.execute('SELECT * FROM sessions WHERE id=?', (session_id,)).fetchone()
         result = {'session_id': session_id, 'revision': updated['runtime_revision'] if updated else expected_revision + 1,
                   'execution_generation': updated['runtime_generation'] if updated else expected_generation,

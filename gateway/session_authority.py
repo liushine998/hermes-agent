@@ -1105,6 +1105,9 @@ class SessionAuthority:
                 'profile_id': self.profile_id, 'session_id': request.ref.session_id,
                 'principal_id': actor.subject}
         def admit():
+            from persistence.sqlite.conversation._store.local import is_local_draft, reveal_local_draft
+            if is_local_draft(store, request.ref.session_id):
+                reveal_local_draft(store, epoch=self.epoch, session_id=request.ref.session_id)
             decision = AdmissionHold()  # the store's release decision, from this write: a second read could fail
             try:
                 row, created = store.admissions.admit(

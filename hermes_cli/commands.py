@@ -177,6 +177,12 @@ COMMAND_REGISTRY: list[CommandDef] = [
                gateway_only=True, desktop="messaging"),
     CommandDef("resume", "Browse previous sessions or resume one", "Session",
                args_hint="[name|id|number | all | full | search <query>]", argument_mode="mixed"),
+    CommandDef("pin", "Favorite a session (no argument: this one) so it leads /resume and /favorites",
+               "Session", cli_only=True, args_hint="[number|id|title]"),
+    CommandDef("unpin", "Remove a session from favorites (no argument: this one)", "Session",
+               cli_only=True, args_hint="[number|id|title]"),
+    CommandDef("favorites", "List favorite sessions and resume one", "Session",
+               cli_only=True, aliases=("fav", "favs", "favorite"), args_hint="[number|id|title]"),
 
     # Configuration
     CommandDef("config", "Show current configuration", "Configuration",
