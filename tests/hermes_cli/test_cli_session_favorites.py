@@ -162,33 +162,30 @@ def test_recent_listing_still_hides_the_current_session():
     assert listing.call_args.kwargs["current_session_id"] == "current_session"
 
 
-def test_pin_falls_back_to_the_on_disk_store_when_the_gateway_refuses(monkeypatch):
+def test_pin_falls_back_to_the_on_disk_store_when_the_gateway_refuses(tmp_path, monkeypatch):
     from hermes_cli.cli_commands_mixin import CLICommandsMixin
+    from persistence.conversation.sessions import NewSession
+    from persistence_assembly import open_persistence, profile_scope
+
+    home = tmp_path / "hermes_home"
+    home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    with open_persistence(profile_scope(home=home)) as store:
+        store.sessions.create(NewSession(session_id="current_session", source="cli"))
 
     cli_obj = _make_cli()
     cli_obj._session_db.get_session.return_value = {"id": "current_session", "title": "Current"}
     cli_obj._session_db.set_session_pinned.side_effect = RuntimeError("not on the gateway session yet")
 
-    written = []
-
-    class _LocalStore:
-        def __init__(self, **_kw):
-            pass
-
-        def set_session_pinned(self, session_id, pinned):
-            written.append((session_id, pinned))
-            return True
-
-        def close(self):
-            pass
-
-    import hermes_state
-    monkeypatch.setattr(hermes_state, "SessionDB", _LocalStore)
-
     with patch("cli._cprint"):
         cli_obj._handle_pin_command("/pin")
+    with open_persistence(profile_scope(home=home)) as store:
+        assert store.sessions.get("current_session").pinned is True
 
-    assert written == [("current_session", True)]
+    with patch("cli._cprint"):
+        cli_obj._handle_unpin_command("/unpin")
+    with open_persistence(profile_scope(home=home)) as store:
+        assert store.sessions.get("current_session").pinned is False
     assert callable(CLICommandsMixin._write_pin)
 
 

@@ -797,13 +797,9 @@ class CLICommandsMixin(CLICommandsSessionToolsMixin, CLIHandoffMixin):
         except Exception:
             pass
         try:
-            from hermes_constants import get_hermes_home
-            from hermes_state import SessionDB
-            local = SessionDB(db_path=get_hermes_home() / "state.db")
-            try:
-                return bool(local.set_session_pinned(session_id, pinning))
-            finally:
-                local.close()
+            from persistence_assembly import open_persistence, profile_scope
+            with open_persistence(profile_scope()) as store:
+                return bool(store.sessions.set_pinned(session_id, pinning))
         except Exception:
             return False
 

@@ -12,6 +12,8 @@ Upstream base: `NousResearch/hermes-agent@6f23a2c761` (`v1.0.7+`)
 | 2026-12-20 | `6f23a2c761` | upstream sync | Synced fork `main` with `NousResearch/hermes-agent:main` (`v1.0.7+`) and updated local `origin` to `liushine998/hermes-agent`. |
 | 2026-12-21 | `578316ebcf` | `6f23a2c761..578316ebcf` | `fix(windows): disambiguate ERROR_ACCESS_DENIED dead handles in win32_pid_exists` (2 files, +104/-5). |
 | 2026-12-21 | `49b9449837` | `578316ebcf..49b9449837` | `feat: add session favorites/pin, launch drafts, timestamp aliases, and artifact mirror priority` (20 files, +646/-26). |
+| 2026-12-21 | `07d1a681ca` | `49b9449837..07d1a681ca` | `docs: add fork push log and local modifications record` (1 file, +67). |
+| 2026-12-24 | *(pending)* | `07d1a681ca..HEAD` | `fix(cli): use persistence_assembly.open_persistence for /pin and /unpin fallback` (3 files). |
 
 ---
 
@@ -34,8 +36,8 @@ Upstream base: `NousResearch/hermes-agent@6f23a2c761` (`v1.0.7+`)
   - `hermes_cli/sessions_cmd_browse.py`
   - `locales/en.yaml`, `locales/zh.yaml`
   - `tests/hermes_cli/test_cli_session_favorites.py`
-- **Change**: Added `/pin`, `/unpin`, `/favorites` slash commands and pinned-first session listing/filtering (with on-disk SQLite fallback when the gateway store refuses direct pin writes).
-- **Verification**: `test_cli_session_favorites.py` & `test_session_listing.py` passed.
+- **Change**: Added `/pin`, `/unpin`, `/favorites` slash commands and pinned-first session listing/filtering (with on-disk `persistence_assembly.open_persistence(profile_scope()).sessions.set_pinned()` fallback when the gateway store refuses direct pin writes; fixed on 2026-12-24 after `v1.0.7+` removed `SessionDB.set_session_pinned`).
+- **Verification**: `test_cli_session_favorites.py` (18/18 passed, including real SQLite pin/unpin round-trip) & `test_session_listing.py` passed.
 
 ### 3. Launch Draft Sessions (`49b9449837`)
 - **Files**:
